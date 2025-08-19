@@ -123,13 +123,13 @@ function cosineSim(a: number[], b: number[]) {
 }
 
 // Shared type for the pipeline function
-type PipelineFn = (task: string, model: string, opts?: unknown) => Promise<unknown>;
+//type PipelineFn = (task: string, model: string, opts?: unknown) => Promise<unknown>;
 
 // Minimal shape of the CDN module (what we actually use)
-type CDNModule = { pipeline?: PipelineFn; default?: { pipeline?: PipelineFn } };
+//type CDNModule = { pipeline?: PipelineFn; default?: { pipeline?: PipelineFn } };
 
 // Type guard
-const isPipeline = (v: unknown): v is PipelineFn => typeof v === "function";
+//const isPipeline = (v: unknown): v is PipelineFn => typeof v === "function";
 
 /* ---------- Helpers for question/subjectivity & blanket messages ---------- */
 function isLikelyQuestion(q: string) {
@@ -194,28 +194,23 @@ const BLANKET_SUBJECTIVE =
   "I don’t take positions on subjective preferences. I can help by pointing to facts in this repo. " +
   "Try asking a specific, answerable question (what/where/how/why) and I’ll cite the relevant files.";
 
-/* ---------- Pipelines loader ---------- */
-export async function loadPipeline(): Promise<PipelineFn> {
-  // 1) Try local npm package first
-  try {
-    const mod = (await import("@xenova/transformers")) as { pipeline?: PipelineFn };
-    if (isPipeline(mod.pipeline)) return mod.pipeline;
-    throw new Error("pipeline missing from local package");
-  } catch (err) {
-    console.warn("Local @xenova/transformers import failed:", err);
-  }
+/* ---------- Pipelines loader (CDN-only for client) ---------- */
+type CdnPipelineFn = (task: string, model: string, opts?: unknown) => Promise<unknown>;
+type CdnModule = { pipeline?: CdnPipelineFn; default?: { pipeline?: CdnPipelineFn } };
+const isCdnPipeline = (v: unknown): v is CdnPipelineFn => typeof v === "function";
 
-  // 2) CDN ESM fallback (dynamic import) — avoid URL in types
+async function loadPipeline(): Promise<CdnPipelineFn> {
   const cdn = (await import(
     /* webpackIgnore: true */
-    // @ts-expect-error Remote ESM path; runtime is fine
+    // @ts-expect-error Remote ESM path
     "https://cdn.jsdelivr.net/npm/@xenova/transformers/dist/transformers.min.js"
-  )) as CDNModule;
+  )) as CdnModule;
 
   const pip = cdn.pipeline ?? cdn.default?.pipeline;
-  if (isPipeline(pip)) return pip;
+  if (isCdnPipeline(pip)) return pip;
   throw new Error("CDN transformers pipeline not found");
 }
+
 
 export default function RepoChat() {
   const [status, setStatus] = useState<string>(
@@ -242,23 +237,23 @@ export default function RepoChat() {
     listEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, busy]);
 
-  // Load prebuilt index (/index.json)
-  useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetch("/index.json", { cache: "force-cache" });
-        if (!res.ok) throw new Error(`Failed to load index.json: ${res.status}`);
-        const data = (await res.json()) as IndexFile;
-        setIndex(data);
-      } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : String(e);
-        console.error("index.json load error:", msg);
-        setStatus(
-          "Could not load /index.json. Did you generate and add it to public/?"
-        );
-      }
-    })();
-  }, []);
+// Load prebuilt index (/index.json)
+useEffect(() => {
+  (async () => {
+    try {
+      // add a tiny cache-buster so dev always refetches
+      const res = await fetch(`/index.json?v=${Date.now()}`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`Failed to load index.json: ${res.status}`);
+      const data = (await res.json()) as IndexFile;
+      setIndex(data);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error("index.json load error:", msg);
+      setStatus("Could not load /index.json. Did you generate and add it to public/?");
+    }
+  })();
+}, []);
+
 
   // Initialize Transformers.js (client-only, dynamic, with CDN fallback)
   useEffect(() => {
